@@ -4,6 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#0f131b">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Pencuri Emas">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
 <title>Pencuri Emas</title>
 <style>
   html,body{margin:0;height:100%;background:#0f131b;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
@@ -95,7 +102,7 @@ const D = {
 // ---------- suara (dibuat lewat kode) ----------
 let actx = null;
 function beep(f, d, type, vol, delay) {
-  if (!actx) return;
+  if (!actx || muted) return;
   try {
     const t0 = actx.currentTime + (delay || 0), o = actx.createOscillator(), gn = actx.createGain();
     o.type = type || 'sine'; o.frequency.value = f;
@@ -118,6 +125,13 @@ function sfx(n) {
   }
 }
 
+function vib(p) { if (muted) return; try { if (navigator.vibrate) navigator.vibrate(p); } catch (e) {} }
+function toggleMute() { muted = !muted; Save.set('mute', muted ? '1' : '0'); }
+function shade(hex, f) {
+  const n = parseInt(hex.slice(1), 16), c = v => Math.max(0, Math.min(255, Math.round(v * f)));
+  return 'rgb(' + c(n >> 16) + ',' + c((n >> 8) & 255) + ',' + c(n & 255) + ')';
+}
+
 // ---------- keadaan permainan ----------
 const cv = document.getElementById('c'), g = cv.getContext('2d');
 let W = 0, H = 0, DPR = 1, S = 40, OX = 0, OY = 0, hudH = 90, ctrlH = 0;
@@ -127,6 +141,7 @@ let P = null, cfg = null, stage = 1;
 let gold = 0, earned = 0, bonus = false, stars = 0, timeLeft = 0, alertV = 0, alarmT = 0, dispT = 0, spotT = 0, stageT = 0;
 let loseReason = 'TERTANGKAP!', shakeT = 0, StageMul = 1, AlarmMul = 1, nextShout = 0, now = 0;
 let buttons = [];
+let paused = false, muted = Save.get('mute', '0') === '1', exitOpen = false, exitPt = null;
 
 const TIPS = [
   'Gerak: seret jari di layar (atau WASD / panah).',
@@ -298,7 +313,7 @@ function spawnGuard(type) {
     wp: null, lastSeen: { x: p.x, y: p.y }, lungeX: 0, lungeY: 0, kx: 0, ky: 0,
     phase: 'wind', t: 0, lost: 0, look: 0, stunT: 0, alertT: 0, stuck: 0, repathT: 0,
     path: [], pathIdx: 0, pathTarget: { x: 0, y: 0 }, aim: { x: p.x, y: p.y }, usingPath: false,
-    px: p.x, py: p.y, seeing: false
+    px: p.x, py: p.y, seeing: false, seenPos: { x: p.x, y: p.y }, confuse: 0, walk: 0
   });
 }
 function face(e, wx, wy, rate) {
@@ -358,10 +373,16 @@ function guardShout(e) {
   for (const o of guards) {
     if (o === e) continue;
     if ((o.state === 'patrol' || o.state === 'search') && dist(o, e) < 4.2) {
-      o.state = 'search'; o.lastSeen = { x: P.x, y: P.y }; o.look = 0; o.alertT = 0.6; o.path = []; any = true;
+      o.state = 'search'; o.lastSeen = { x: P.x, y: P.y }; o.look = 0; o.confuse = 0; o.alertT = 0.6; o.path = []; any = true;
     }
   }
   if (any) sfx('shout');
+}
+// Pencuri menghilang: penjaga tidak tahu ke mana. Dia bingung sebentar lalu mencari
+// ke tempat TERAKHIR yang benar-benar dia lihat (bukan posisi pencuri sekarang).
+function loseTrack(e) {
+  e.lastSeen = { x: e.seenPos.x, y: e.seenPos.y };
+  e.state = 'search'; e.look = 0; e.confuse = 0.5; e.path = [];
 }
 function giveUp(e) { e.state = 'patrol'; e.wp = null; e.stuck = 0; e.look = 0; e.path = []; }
 function makeNoise(at, r) {
@@ -373,7 +394,7 @@ function dispatch(at) {
 function lure(at, r) {
   for (const e of guards) {
     const ok = e.state === 'patrol' || e.state === 'search' || (e.state === 'chase' && !e.seeing);
-    if (ok && Math.hypot(e.x - at.x, e.y - at.y) < r) { e.state = 'search'; e.lastSeen = { x: at.x, y: at.y }; e.look = 0; }
+    if (ok && Math.hypot(e.x - at.x, e.y - at.y) < r) { e.state = 'search'; e.lastSeen = { x: at.x, y: at.y }; e.look = 0; e.confuse = 0; }
   }
 }
 function takePulse(e, from, sec) {
@@ -395,6 +416,7 @@ function updateGuard(e, dt) {
   }
   const d = dist(e, P), see = sees(e, d);
   e.seeing = see;
+  if (see) e.seenPos = { x: P.x, y: P.y };
   let moving = false;
   switch (e.state) {
     case 'patrol':
@@ -411,7 +433,7 @@ function updateGuard(e, dt) {
     case 'attack':
       e.t += dt;
       if (e.phase === 'wind') {
-        if (P.hid > 0) { e.lastSeen = { x: P.x, y: P.y }; e.state = 'search'; e.look = 0; break; }
+        if (P.hid > 0) { loseTrack(e); break; } // target menghilang saat bersiap
         face(e, P.x - e.x, P.y - e.y, dt * 10);
         if (e.t > T.wind) {
           e.phase = 'lunge'; e.t = 0;
@@ -419,6 +441,7 @@ function updateGuard(e, dt) {
           if (m > 0.01) { e.lungeX = (P.x - e.x) / m; e.lungeY = (P.y - e.y) / m; } else { e.lungeX = e.fx; e.lungeY = e.fy; }
         }
       } else if (e.phase === 'lunge') {
+        if (P.hid > 0) { loseTrack(e); break; } // target menghilang saat menerjang: batal
         const step = T.lunge * dt;
         if (hitsWall(e, e.lungeX, e.lungeY, step + 0.05)) { e.phase = 'rest'; e.t = 0; }
         else moveBy(e, e.lungeX * step, e.lungeY * step, 0.18);
@@ -428,6 +451,7 @@ function updateGuard(e, dt) {
       break;
     case 'search':
       if (see) { guardAlert(e, true); break; }
+      if (e.confuse > 0) { e.confuse -= dt; break; }
       if (e.look > 0 || Math.hypot(e.x - e.lastSeen.x, e.y - e.lastSeen.y) < 0.2) {
         e.look += dt;
         const [fx, fy] = rot(e.fx, e.fy, 140 * dt); e.fx = fx; e.fy = fy;
@@ -440,13 +464,14 @@ function updateGuard(e, dt) {
     if (moved < 0.12 * dt) e.stuck += dt; else e.stuck = 0;
   } else e.stuck = 0;
   if (e.stuck > 1 && (e.state === 'chase' || e.state === 'search')) giveUp(e);
+  e.walk += Math.hypot(e.x - e.px, e.y - e.py) * 7;
   e.px = e.x; e.py = e.y;
 }
 
 // ---------- pemain ----------
 function hurtPlayer() {
   if (P.inv > 0 || mode !== 'play') return false;
-  P.hp--; P.inv = 1.1; shakeT = 0.25; sfx('hurt');
+  P.hp--; P.inv = 1.1; shakeT = 0.25; sfx('hurt'); vib(120);
   if (P.hp <= 0) lose('TERTANGKAP!');
   return true;
 }
@@ -472,9 +497,9 @@ function startStage(s) {
   timeLeft = cfg.time; alertV = 0; alarmT = 0; dispT = 0; spotT = 0; stageT = 0; shakeT = 0;
   loseReason = 'TERTANGKAP!'; StageMul = cfg.speedMul; AlarmMul = 1;
   walls = cfg.walls.map(toRect);
-  guards = []; coinList = []; decoys = []; fx = [];
+  guards = []; coinList = []; decoys = []; fx = []; exitOpen = false; exitPt = null; paused = false;
   PF.build(0.24);
-  P = { x: 0, y: -4.4, hp: 3, maxHp: 3, inv: 0, hid: 0, cd: 0, dash: 0, dashX: 0, dashY: 0, lx: 0, ly: 1, skill: D.skill, skin: SKINS.find(k => k.id === D.skin) || SKINS[0] };
+  P = { x: 0, y: -4.4, hp: 3, maxHp: 3, inv: 0, hid: 0, cd: 0, dash: 0, dashX: 0, dashY: 0, lx: 0, ly: 1, walk: 0, skill: D.skill, skin: SKINS.find(k => k.id === D.skin) || SKINS[0] };
   for (let i = 0; i < 3; i++) spawnCoin();
   cfg.guards.forEach(spawnGuard);
   cctvs = cfg.cctvs.map(c => ({ x: c[0] / 50 - 3.6, y: 5.2 - c[1] / 50, base: c[2], sweep: c[3], phase: c[4], ang: c[2], seen: false }));
@@ -489,12 +514,17 @@ function win() {
   const frac = timeLeft / cfg.time, full = P.hp >= P.maxHp, half = P.hp >= 2;
   stars = (full && frac >= 0.3) ? 3 : ((half || frac >= 0.3) ? 2 : 1);
   D.setStars(stage, stars);
-  alarmT = 0; AlarmMul = 1; sfx('win'); mode = 'win';
+  alarmT = 0; AlarmMul = 1; sfx('win'); vib([60, 40, 60]); mode = 'win';
 }
 function lose(reason) {
   if (mode !== 'play') return;
   loseReason = reason; earned = Math.floor(gold / 2); D.addCoins(earned);
-  alarmT = 0; AlarmMul = 1; sfx('lose'); mode = 'lose';
+  alarmT = 0; AlarmMul = 1; sfx('lose'); vib(300); mode = 'lose';
+}
+function openExit() {
+  exitOpen = true; coinList = [];
+  exitPt = freePoint(3);
+  addAlert(20); sfx('shout');
 }
 function addAlert(a) { if (alarmT > 0) return; alertV = Math.min(100, alertV + a); }
 function cctvSpot(a) { spotT = 0.3; addAlert(a * cfg.alertMul); }
@@ -513,6 +543,12 @@ function moveVec() {
   return m > 1 ? [x / m, y / m] : [x, y];
 }
 function skillBtn() { return ctrlH ? { x: W - 68, y: H - 68, r: 46 } : { x: W - 68, y: H - 68, r: 46 }; }
+function pauseBtn() { return { x: W - 108, y: 8, w: 30, h: 26 }; }
+function muteBtn() { return { x: W - 142, y: 8, w: 30, h: 26 }; }
+function setPause(v) {
+  if (mode !== 'play') return;
+  paused = v; joy.id = null; joy.vx = joy.vy = 0; skillPtr = null;
+}
 function dbgBtn() { return { x: W - 74, y: 8, w: 66, h: 26 }; }
 
 function ensureAudio() {
@@ -524,7 +560,7 @@ function ptr(e) { const r = cv.getBoundingClientRect(); return { x: e.clientX - 
 window.addEventListener('pointerdown', e => {
   ensureAudio();
   const p = ptr(e);
-  if (mode !== 'play') {
+  if (mode !== 'play' || paused) {
     for (let i = buttons.length - 1; i >= 0; i--) {
       const b = buttons[i];
       if (b.on && p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h) { sfx('click'); b.cb(); break; }
@@ -533,6 +569,9 @@ window.addEventListener('pointerdown', e => {
   }
   const d = dbgBtn();
   if (p.x >= d.x && p.x <= d.x + d.w && p.y >= d.y && p.y <= d.y + d.h) { debug = !debug; return; }
+  const pb = pauseBtn(), mb = muteBtn();
+  if (p.x >= pb.x && p.x <= pb.x + pb.w && p.y >= pb.y && p.y <= pb.y + pb.h) { setPause(true); return; }
+  if (p.x >= mb.x && p.x <= mb.x + mb.w && p.y >= mb.y && p.y <= mb.y + mb.h) { toggleMute(); return; }
   const sb = skillBtn();
   if (Math.hypot(p.x - sb.x, p.y - sb.y) < sb.r * 1.3 && skillPtr === null) { skillPtr = e.pointerId; useSkill(); return; }
   if (joy.id === null) { joy.id = e.pointerId; joy.ox = joy.x = p.x; joy.oy = joy.y = p.y; joy.vx = joy.vy = 0; }
@@ -556,15 +595,17 @@ window.addEventListener('keydown', e => {
   keys[k] = true;
   if (k === ' ') { useSkill(); e.preventDefault(); }
   if (k === 'f1') { debug = !debug; e.preventDefault(); }
+  if (k === 'p' || k === 'escape') setPause(!paused);
 });
 window.addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
 window.addEventListener('contextmenu', e => e.preventDefault());
 window.addEventListener('resize', resize);
+if (document.addEventListener) document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'play') setPause(true); });
 
 // ---------- update ----------
 function update(dt) {
   now += dt;
-  if (mode !== 'play') return;
+  if (mode !== 'play' || paused) return;
   stageT += dt; timeLeft -= dt;
   if (timeLeft <= 0) { timeLeft = 0; lose('WAKTU HABIS!'); return; }
   if (spotT > 0) spotT -= dt;
@@ -576,8 +617,10 @@ function update(dt) {
   if (P.cd > 0) P.cd -= dt;
   if (P.inv > 0) P.inv -= dt;
   if (P.hid > 0) P.hid -= dt;
+  const bx0 = P.x, by0 = P.y;
   if (P.dash > 0) { P.dash -= dt; moveBy(P, P.dashX * 7 * dt, P.dashY * 7 * dt, 0.18); }
   else moveBy(P, mx * 2.1 * dt, my * 2.1 * dt, 0.18);
+  P.walk += Math.hypot(P.x - bx0, P.y - by0) * 7;
 
   // koin
   for (let i = coinList.length - 1; i >= 0; i--) {
@@ -585,10 +628,11 @@ function update(dt) {
       const c = coinList[i]; coinList.splice(i, 1);
       gold += 10; sfx('coin'); fx.push({ type: 'coin', x: c.x, y: c.y, t: 0, dur: 0.4 });
       makeNoise(P, 2.6); addAlert(6);
-      if (gold >= cfg.target) { win(); return; }
+      if (gold >= cfg.target) { openExit(); break; }
       spawnCoin();
     }
   }
+  if (exitOpen && dist(exitPt, P) < 0.42) { win(); return; }
   for (let i = decoys.length - 1; i >= 0; i--) { decoys[i].t -= dt; if (decoys[i].t <= 0) decoys.splice(i, 1); }
   for (let i = fx.length - 1; i >= 0; i--) { fx[i].t += dt; if (fx[i].t >= fx[i].dur) fx.splice(i, 1); }
 
@@ -672,6 +716,7 @@ function drawMenu() {
   btn(x, y, w, bh * 0.8, confirmReset ? 'Yakin hapus semua? Tekan lagi' : 'Reset Progres', () => {
     if (confirmReset) { D.resetAll(); confirmReset = false; } else confirmReset = true;
   }, true, f * 0.9, confirmReset ? '#5a2323' : '#232c3f'); y += bh * 0.8 + gap * 1.5;
+  btn(x, y, w, bh * 0.7, 'Suara dan getar: ' + (muted ? 'MATI' : 'HIDUP'), toggleMute, true, f * 0.9); y += bh * 0.7 + gap * 1.5;
   txt('Gerak: seret jari di layar | Skill: tombol SKILL (Spasi)', W / 2, y, f * 0.75, '#93a0b8'); y += f * 1.3;
   txt('Versi web untuk tes di HP. Debug AI: tombol DEBUG / F1.', W / 2, y, f * 0.75, '#93a0b8');
 }
@@ -711,23 +756,20 @@ function drawWorld() {
   if (shakeT > 0) { const a = shakeT * 0.5 * S; ox = rnd(-a, a); oy = rnd(-a, a); }
   g.save(); g.translate(ox, oy);
   // lantai
-  g.fillStyle = '#171d2a'; g.fillRect(sx(-HW), sy(HH), HW * 2 * S, HH * 2 * S);
-  g.strokeStyle = 'rgba(255,255,255,0.035)'; g.lineWidth = 1; g.beginPath();
-  for (let x = -HW; x <= HW + 0.01; x += 0.5) { g.moveTo(sx(x), sy(-HH)); g.lineTo(sx(x), sy(HH)); }
-  for (let y = -HH; y <= HH + 0.01; y += 0.5) { g.moveTo(sx(-HW), sy(y)); g.lineTo(sx(HW), sy(y)); }
-  g.stroke();
+  drawFloor();
   if (debug && PF.ready) {
     g.fillStyle = 'rgba(255,60,60,0.13)';
     for (let y = 0; y < PF.h; y++) for (let x = 0; x < PF.w; x++) if (PF.blocked[y * PF.w + x]) { const c = PF.center(x, y); g.fillRect(sx(c.x - 0.1), sy(c.y + 0.1), 0.2 * S, 0.2 * S); }
   }
   // dinding
-  for (const w of walls) { g.fillStyle = '#3a4358'; g.fillRect(sx(w.x0), sy(w.y1), (w.x1 - w.x0) * S, (w.y1 - w.y0) * S); g.strokeStyle = '#566282'; g.lineWidth = 2; g.strokeRect(sx(w.x0), sy(w.y1), (w.x1 - w.x0) * S, (w.y1 - w.y0) * S); }
+  drawWalls();
   g.strokeStyle = '#566282'; g.lineWidth = 4; g.strokeRect(sx(-HW), sy(HH), HW * 2 * S, HH * 2 * S);
 
   // koin dan umpan
   for (const c of coinList) { const pul = 1 + 0.12 * Math.sin(now * 6); g.beginPath(); g.arc(sx(c.x), sy(c.y), 0.15 * S * pul, 0, 7); g.fillStyle = '#f2c14e'; g.fill(); g.beginPath(); g.arc(sx(c.x), sy(c.y), 0.085 * S, 0, 7); g.fillStyle = '#ffe28a'; g.fill(); }
   for (const d of decoys) { g.globalAlpha = 0.5 + 0.4 * Math.sin(now * 12); g.beginPath(); g.arc(sx(d.x), sy(d.y), 0.15 * S, 0, 7); g.fillStyle = '#7cf'; g.fill(); g.globalAlpha = 1; }
 
+  drawExit();
   // laser
   for (const l of lasers) {
     if (l.isOn || l.warn) {
@@ -753,11 +795,7 @@ function drawWorld() {
     g.fillStyle = hexA(stateColor(e), 0.16); g.fill();
   }
   for (const e of guards) {
-    const stun = e.state === 'stun';
-    g.beginPath(); g.arc(sx(e.x), sy(e.y), 0.2 * S, 0, 7); g.fillStyle = stun ? '#bebecd' : e.T.col; g.fill();
-    g.beginPath(); g.arc(sx(e.x), sy(e.y), 0.12 * S, 0, 7); g.fillStyle = e.T.hat; g.fill();
-    if (e.type === 'Polisi') { g.beginPath(); g.arc(sx(e.x), sy(e.y), 0.04 * S, 0, 7); g.fillStyle = '#f2c14e'; g.fill(); }
-    g.beginPath(); g.arc(sx(e.x + e.fx * 0.16), sy(e.y + e.fy * 0.16), 0.04 * S, 0, 7); g.fillStyle = '#fff'; g.fill();
+    drawGuardBody(e);
     if (debug) {
       g.strokeStyle = stateColor(e); g.lineWidth = 2; g.beginPath(); g.moveTo(sx(e.x), sy(e.y));
       if (e.usingPath) for (let i = e.pathIdx; i < e.path.length; i++) g.lineTo(sx(e.path[i].x), sy(e.path[i].y));
@@ -772,10 +810,7 @@ function drawWorld() {
     const hideBlink = P.inv > 0 && Math.floor(now * 11) % 2 === 0;
     if (!hideBlink) {
       g.globalAlpha = P.hid > 0 ? 0.35 : 1;
-      g.beginPath(); g.arc(sx(P.x), sy(P.y), 0.19 * S, 0, 7); g.fillStyle = P.skin.col; g.fill();
-      g.beginPath(); g.arc(sx(P.x + P.lx * 0.07), sy(P.y + P.ly * 0.07), 0.1 * S, 0, 7); g.fillStyle = '#e6c8a0'; g.fill();
-      g.fillStyle = '#111'; g.fillRect(sx(P.x + P.lx * 0.07) - 0.1 * S, sy(P.y + P.ly * 0.07) - 0.02 * S, 0.2 * S, 0.05 * S);
-      if (P.skin.hat) { g.beginPath(); g.arc(sx(P.x), sy(P.y) - 0.12 * S, 0.1 * S, Math.PI, 0); g.fillStyle = '#5a3c14'; g.fill(); }
+      drawPlayerBody();
       g.globalAlpha = 1;
     }
   }
@@ -787,6 +822,90 @@ function drawWorld() {
     else { g.arc(sx(f.x), sy(f.y), 0.15 * S * (1 + 2 * k), 0, 7); g.strokeStyle = 'rgba(255,226,138,' + (1 - k) + ')'; g.lineWidth = 2; g.stroke(); }
   }
   g.restore();
+}
+const FLOORS = [['#161c29', '#1a2130'], ['#191b26', '#1e212d'], ['#1b1922', '#221f2a']];
+function drawFloor() {
+  const c = FLOORS[(stage - 1) % FLOORS.length];
+  g.save(); g.beginPath(); g.rect(sx(-HW), sy(HH), HW * 2 * S, HH * 2 * S); g.clip();
+  g.fillStyle = c[0]; g.fillRect(sx(-HW), sy(HH), HW * 2 * S, HH * 2 * S);
+  g.fillStyle = c[1];
+  const T = 0.9;
+  for (let iy = 0, y = -HH; y < HH; y += T, iy++)
+    for (let ix = 0, x = -HW; x < HW; x += T, ix++)
+      if ((ix + iy) % 2 === 0) g.fillRect(sx(x), sy(y + T), T * S, T * S);
+  g.strokeStyle = 'rgba(255,255,255,0.03)'; g.lineWidth = 1; g.beginPath();
+  for (let x = -HW; x <= HW + 0.01; x += T) { g.moveTo(sx(x), sy(-HH)); g.lineTo(sx(x), sy(HH)); }
+  for (let y = -HH; y <= HH + 0.01; y += T) { g.moveTo(sx(-HW), sy(y)); g.lineTo(sx(HW), sy(y)); }
+  g.stroke(); g.restore();
+}
+function drawWalls() {
+  for (const w of walls) {
+    const x = sx(w.x0), y = sy(w.y1), ww = (w.x1 - w.x0) * S, hh = (w.y1 - w.y0) * S, off = 0.07 * S;
+    g.fillStyle = 'rgba(0,0,0,0.4)'; g.fillRect(x + off * 0.6, y + off, ww, hh);
+    g.fillStyle = '#2b3246'; g.fillRect(x, y, ww, hh);
+    g.fillStyle = '#434d68'; g.fillRect(x + 2, y + 2, Math.max(1, ww - 4), Math.max(1, hh - 4));
+    g.fillStyle = 'rgba(255,255,255,0.12)'; g.fillRect(x + 2, y + 2, Math.max(1, ww - 4), 2);
+  }
+}
+function drawExit() {
+  if (!exitOpen || !exitPt) return;
+  const k = 1 + 0.1 * Math.sin(now * 6), x = sx(exitPt.x), y = sy(exitPt.y);
+  g.beginPath(); g.arc(x, y, 0.5 * S * k, 0, 7); g.fillStyle = 'rgba(60,220,110,0.2)'; g.fill();
+  g.beginPath(); g.arc(x, y, 0.36 * S * k, 0, 7); g.fillStyle = 'rgba(60,220,110,0.35)'; g.fill();
+  g.lineWidth = 3; g.strokeStyle = '#3cdc6e'; g.stroke();
+  txt('KELUAR', x, y, Math.max(9, S * 0.19), '#d7ffe4');
+}
+function ell(x, y, rx, ry) { g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, 7); g.fill(); }
+function cir(x, y, r) { g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); }
+
+// Pencuri dilihat dari atas: kaki, karung emas, lengan, badan bergaris, kepala berkupluk dan topeng.
+function drawPlayerBody() {
+  const a = Math.atan2(P.ly, P.lx), sw = Math.sin(P.walk), col = P.skin.col;
+  g.save(); g.translate(sx(P.x), sy(P.y));
+  g.fillStyle = 'rgba(0,0,0,0.32)'; g.beginPath(); g.ellipse(0.03 * S, 0.05 * S, 0.23 * S, 0.17 * S, 0, 0, 7); g.fill();
+  g.rotate(-a); g.scale(S, S);
+  g.fillStyle = '#14151b'; ell(sw * 0.09, -0.08, 0.085, 0.05); ell(-sw * 0.09, 0.08, 0.085, 0.05);       // kaki
+  g.fillStyle = '#7a5a2e'; cir(-0.2, 0, 0.105);                                                          // karung
+  g.fillStyle = '#5f4522'; cir(-0.12, 0, 0.04);
+  g.fillStyle = '#f2c14e'; cir(-0.23, -0.03, 0.035); cir(-0.19, 0.04, 0.025);                           // kilau emas
+  g.fillStyle = shade(col, 0.8); ell(-sw * 0.07, -0.2, 0.075, 0.05); ell(sw * 0.07, 0.2, 0.075, 0.05); // lengan
+  g.fillStyle = '#1b1b22'; cir(-sw * 0.07 + 0.05, -0.2, 0.032); cir(sw * 0.07 + 0.05, 0.2, 0.032);     // sarung tangan
+  g.fillStyle = col; ell(0, 0, 0.125, 0.21);                                                             // badan
+  g.fillStyle = shade(col, 1.45); g.fillRect(-0.07, -0.19, 0.04, 0.38); g.fillRect(0.01, -0.18, 0.04, 0.36); // garis baju
+  g.fillStyle = '#e8c9a0'; cir(0.03, 0, 0.105);                                                          // kepala
+  g.fillStyle = shade(col, 0.6); g.beginPath(); g.arc(0.03, 0, 0.112, Math.PI * 0.5, Math.PI * 1.5); g.fill(); // kupluk
+  g.fillStyle = '#0c0c10'; g.fillRect(0.07, -0.09, 0.05, 0.18);                                          // topeng mata
+  g.fillStyle = '#fff'; cir(0.1, -0.04, 0.017); cir(0.1, 0.04, 0.017);
+  if (P.skin.hat) { g.fillStyle = '#d9a93a'; cir(0.02, 0, 0.088); g.fillStyle = '#8a6418'; ell(0.1, 0, 0.035, 0.09); g.fillStyle = '#fff2b0'; cir(0, 0, 0.03); }
+  g.restore();
+}
+
+// Penjaga: satpam (topi + senter), polisi (topi + tongkat + lencana), militer (helm loreng + senapan).
+function drawGuardBody(e) {
+  const T = e.T, a = Math.atan2(e.fy, e.fx), stun = e.state === 'stun', sw = Math.sin(e.walk), col = stun ? '#bebecd' : T.col;
+  g.save(); g.translate(sx(e.x), sy(e.y));
+  g.fillStyle = 'rgba(0,0,0,0.32)'; g.beginPath(); g.ellipse(0.03 * S, 0.05 * S, 0.24 * S, 0.18 * S, 0, 0, 7); g.fill();
+  g.rotate(-a); g.scale(S, S);
+  g.fillStyle = '#101218'; ell(sw * 0.1, -0.09, 0.09, 0.055); ell(-sw * 0.1, 0.09, 0.09, 0.055);        // sepatu
+  if (e.type === 'Militer') { g.fillStyle = '#242424'; g.fillRect(-0.02, 0.13, 0.36, 0.035); g.fillStyle = '#3b2c1a'; g.fillRect(-0.1, 0.12, 0.1, 0.055); }
+  if (e.type === 'Polisi') { g.fillStyle = '#0c0c0c'; g.fillRect(0.02, 0.19, 0.2, 0.03); }
+  if (e.type === 'Satpam') { g.fillStyle = '#222'; g.fillRect(0.1, 0.17, 0.12, 0.04); g.fillStyle = '#ffe27a'; cir(0.225, 0.19, 0.03); }
+  g.fillStyle = shade(col, 0.85); ell(-sw * 0.07, -0.21, 0.075, 0.055); ell(sw * 0.07, 0.21, 0.075, 0.055); // lengan
+  g.fillStyle = '#d9b38c'; cir(-sw * 0.07 + 0.06, -0.21, 0.032); cir(sw * 0.07 + 0.06, 0.21, 0.032);   // tangan
+  g.fillStyle = col; ell(0, 0, 0.135, 0.225);                                                            // badan
+  if (e.type === 'Polisi') { g.fillStyle = '#f2c14e'; cir(0.02, -0.07, 0.022); cir(0.02, 0.07, 0.022); cir(0.07, 0, 0.022); }
+  if (e.type === 'Satpam') { g.fillStyle = '#f2c14e'; g.fillRect(-0.03, -0.22, 0.05, 0.07); g.fillStyle = shade(col, 1.3); g.fillRect(0.04, -0.04, 0.05, 0.08); }
+  if (e.type === 'Militer') { g.fillStyle = '#35421f'; cir(-0.03, -0.09, 0.05); cir(0.04, 0.08, 0.045); cir(-0.06, 0.12, 0.035); }
+  g.fillStyle = '#d9b38c'; cir(0.03, 0, 0.1);                                                            // kepala
+  g.fillStyle = T.hat;
+  if (e.type === 'Satpam') { cir(0.02, 0, 0.105); g.fillStyle = shade(T.hat, 0.6); ell(0.11, 0, 0.04, 0.08); g.fillStyle = '#f2c14e'; cir(0.07, 0, 0.018); }
+  else if (e.type === 'Polisi') { cir(0.02, 0, 0.11); g.fillStyle = '#05060c'; ell(0.115, 0, 0.04, 0.09); g.fillStyle = '#f2c14e'; cir(0.08, 0, 0.026); }
+  else { cir(0.02, 0, 0.118); g.fillStyle = '#232c14'; cir(-0.03, -0.05, 0.035); cir(0.05, 0.04, 0.03); cir(0.0, 0.07, 0.024); g.fillStyle = shade(T.hat, 0.7); g.fillRect(0.06, -0.11, 0.025, 0.22); }
+  g.restore();
+  if (stun) {
+    for (let k = 0; k < 3; k++) { const ang = now * 6 + k * 2.09; g.beginPath(); g.arc(sx(e.x) + Math.cos(ang) * 0.22 * S, sy(e.y) - 0.28 * S + Math.sin(ang) * 0.07 * S, 0.035 * S, 0, 7); g.fillStyle = '#ffe27a'; g.fill(); }
+  }
+  if (e.alertT > 0) txt('!', sx(e.x), sy(e.y) - 0.68 * S * (1 + 0.1 * Math.sin(now * 20)), S * 0.42, '#ff3b3b');
 }
 function stateColor(e) {
   switch (e.state) { case 'patrol': return '#8aa0c8'; case 'chase': return '#ff6b5a'; case 'attack': return '#ff3b3b'; case 'search': return '#f2c14e'; default: return '#c8c8d2'; }
@@ -804,13 +923,13 @@ function drawHud() {
   g.fillStyle = '#0f131b'; g.fillRect(0, 0, W, hudH);
   const lowT = timeLeft < 10 && Math.floor(now * 4) % 2 === 0;
   txt('Stage ' + stage + ': ' + cfg.title, pad, hudH * 0.14, f, '#fff', 'left');
-  txt('Waktu ' + fmtTime(timeLeft), W - pad - 80, hudH * 0.14, f, lowT ? '#ff5a50' : '#fff', 'right');
   const by = hudH * 0.27, bh = hudH * 0.15;
   g.fillStyle = '#2a3448'; g.fillRect(pad, by, bw, bh);
   g.fillStyle = '#f2c14e'; g.fillRect(pad, by, bw * clamp(gold / cfg.target, 0, 1), bh);
   txt('Emas ' + gold + '/' + cfg.target, W / 2, by + bh / 2, f * 0.75, '#000');
   const cd = P.cd > 0 ? P.cd.toFixed(1) + 's' : 'SIAP';
-  txt('Nyawa ' + '♥'.repeat(Math.max(0, P.hp)) + '♡'.repeat(Math.max(0, P.maxHp - P.hp)) + '   ' + skillName(P.skill) + ' ' + cd, pad, hudH * 0.55, f * 0.95, '#fff', 'left');
+  txt('Nyawa ' + '♥'.repeat(clamp(P.hp, 0, P.maxHp)) + '♡'.repeat(clamp(P.maxHp - P.hp, 0, P.maxHp)) + '   ' + skillName(P.skill) + ' ' + cd, pad, hudH * 0.55, f * 0.95, '#fff', 'left');
+  txt('Waktu ' + fmtTime(timeLeft), W - pad, hudH * 0.55, f * 0.95, lowT ? '#ff5a50' : '#fff', 'right');
   const ay = hudH * 0.7, ah = hudH * 0.2, k = clamp(alertV / 100, 0, 1);
   g.fillStyle = '#2a3448'; g.fillRect(pad, ay, bw, ah);
   g.fillStyle = k > 0.6 ? '#ff5a50' : '#f2c14e'; g.fillRect(pad, ay, bw * k, ah);
@@ -818,6 +937,11 @@ function drawHud() {
   // tombol debug
   const d = dbgBtn(); rr(d.x, d.y, d.w, d.h, 6); g.fillStyle = debug ? '#f2c14e' : '#232c3f'; g.fill();
   txt('DEBUG', d.x + d.w / 2, d.y + d.h / 2, 12, debug ? '#000' : '#fff');
+  const pb = pauseBtn(), mb = muteBtn();
+  rr(pb.x, pb.y, pb.w, pb.h, 6); g.fillStyle = '#232c3f'; g.fill();
+  g.fillStyle = '#fff'; g.fillRect(pb.x + 10, pb.y + 7, 4, 12); g.fillRect(pb.x + 17, pb.y + 7, 4, 12);
+  rr(mb.x, mb.y, mb.w, mb.h, 6); g.fillStyle = muted ? '#5a2323' : '#232c3f'; g.fill();
+  txt(muted ? 'X' : '♪', mb.x + mb.w / 2, mb.y + mb.h / 2, 15, '#fff');
 }
 function drawOverlay() {
   const f = clamp(W / 22, 14, 22);
@@ -831,6 +955,10 @@ function drawOverlay() {
     g.fillStyle = gr2; g.fillRect(0, hudH, W, H - hudH);
     if (Math.floor(now * 3) % 2 === 0) txt('ALARM! Penjaga menuju lokasimu', W / 2, hudH + f * 2.2, f * 1.05, '#ff5a50');
   } else if (spotT > 0) txt('TERDETEKSI!', W / 2, hudH + f * 2.2, f * 1.2, '#ff5a50');
+  if (exitOpen) {
+    const by2 = ctrlH ? sy(-HH) + 24 : sy(-HH) - 14;
+    txt('Emas cukup! Lari ke pintu KELUAR (hijau)', W / 2, by2, f * 0.85, '#9dffbd');
+  }
   if (debug) txt('MODE DEBUG AI (tombol DEBUG / F1 untuk menutup)', W / 2, hudH + f * 4, f * 0.8, '#f2c14e');
   // tutorial
   if (stage === 1 && D.cleared === 0 && stageT < 16) {
@@ -870,6 +998,15 @@ function drawResult(winMode) {
   btn(x, y, w, bh, 'Menu', goMenu, true, f);
 }
 
+function drawPause() {
+  g.fillStyle = 'rgba(15,19,27,0.88)'; g.fillRect(0, 0, W, H);
+  const { w, x } = panel(), f = fsz(), bh = f * 2.8, gap = f * 0.7; let y = H * 0.22;
+  txt('JEDA', W / 2, y, f * 2.2, '#f2c14e'); y += f * 3.2;
+  btn(x, y, w, bh, 'Lanjut', () => setPause(false), true, f, '#2c4a2e'); y += bh + gap;
+  btn(x, y, w, bh, 'Suara dan getar: ' + (muted ? 'MATI' : 'HIDUP'), toggleMute, true, f); y += bh + gap;
+  btn(x, y, w, bh, 'Ulangi Stage', () => startStage(stage), true, f); y += bh + gap;
+  btn(x, y, w, bh, 'Menu', goMenu, true, f);
+}
 function render() {
   g.setTransform(DPR, 0, 0, DPR, 0, 0);
   buttons = [];
@@ -877,6 +1014,7 @@ function render() {
   if (mode === 'select') return drawSelect();
   if (mode === 'shop') return drawShop();
   bg(); drawWorld(); drawOverlay(); drawHud();
+  if (paused && mode === 'play') drawPause();
   if (mode === 'win') drawResult(true);
   if (mode === 'lose') drawResult(false);
 }
@@ -890,7 +1028,7 @@ function frame(ts) {
   requestAnimationFrame(frame);
 }
 resize();
-window.DEV = { startStage, update, render, get state() { return { mode, P, guards, gold, stars, timeLeft, alertV, alarmT }; }, PF, setKey(k, v) { keys[k] = v; }, useSkill, set debug(v) { debug = v; }, setMode(m) { mode = m; }, walls: () => walls, hurt: hurtPlayer };
+window.DEV = { startStage, update, render, get state() { return { mode, P, guards, gold, stars, timeLeft, alertV, alarmT, exitOpen, exitPt, paused, coins: coinList.length, coinPos: coinList.map(c => ({ x: c.x, y: c.y })) }; }, setPause, setGold(n) { gold = n; }, PF, setKey(k, v) { keys[k] = v; }, useSkill, set debug(v) { debug = v; }, setMode(m) { mode = m; }, walls: () => walls, hurt: hurtPlayer };
 if (typeof requestAnimationFrame === 'function') requestAnimationFrame(frame);
 </script>
 </body>

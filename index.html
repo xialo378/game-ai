@@ -857,55 +857,122 @@ function drawExit() {
 }
 function ell(x, y, rx, ry) { g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, 7); g.fill(); }
 function cir(x, y, r) { g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); }
+function rect(x, y, w, h) { g.fillRect(x, y, w, h); }
+function lgrad(x0, y0, x1, y1, c0, c1) { const gr = g.createLinearGradient(x0, y0, x1, y1); gr.addColorStop(0, c0); gr.addColorStop(1, c1); return gr; }
+const CHAR_SCALE = 1.15;   // ukuran gambar karakter (tidak mengubah area tabrakan)
+const SKIN_TONE = '#d6a77e';
 
-// Pencuri dilihat dari atas: kaki, karung emas, lengan, badan bergaris, kepala berkupluk dan topeng.
+// Bagian tubuh bersama: kaki, lengan, badan, kepala. Menghadap +x (kanan), y = kiri/kanan badan.
+function legs(sw, legCol, shoeCol) {
+  g.fillStyle = legCol; ell(sw * 0.1, -0.085, 0.115, 0.05); ell(-sw * 0.1, 0.085, 0.115, 0.05);
+  g.fillStyle = shoeCol; ell(sw * 0.1 + 0.08, -0.085, 0.045, 0.04); ell(-sw * 0.1 + 0.08, 0.085, 0.045, 0.04);
+}
+function arm(side, reach, sleeveCol, handCol) {
+  const r = Math.max(0, Math.min(1, reach)), x0 = -0.01, y0 = side * 0.19, hx = 0.02 + r * 0.22, hy = side * (0.2 - r * 0.09);
+  g.strokeStyle = sleeveCol; g.lineWidth = 0.085; g.lineCap = 'round'; g.beginPath(); g.moveTo(x0, y0); g.lineTo(hx, hy); g.stroke();
+  g.fillStyle = handCol; cir(hx + 0.012, hy, 0.036);
+  return [hx + 0.012, hy];
+}
+function torso(col, lean) {
+  g.fillStyle = lgrad(-0.1, -0.2, 0.1, 0.2, shade(col, 1.3), shade(col, 0.68));
+  ell(0.012 * lean, 0, 0.125, 0.21);
+}
+function head(lean) {
+  g.fillStyle = lgrad(-0.05, -0.09, 0.1, 0.09, shade(SKIN_TONE, 1.1), shade(SKIN_TONE, 0.75));
+  cir(0.04 + 0.035 * lean, 0, 0.09);
+}
+
+// Pencuri: hoodie bertudung, masker kain, sarung tangan, ransel berisi emas.
 function drawPlayerBody() {
-  const a = Math.atan2(P.ly, P.lx), sw = Math.sin(P.walk), col = P.skin.col;
+  const a = Math.atan2(P.ly, P.lx), sw = Math.sin(P.walk), col = P.skin.col, k = S * CHAR_SCALE, hood = shade(col, 0.72);
   g.save(); g.translate(sx(P.x), sy(P.y));
-  g.fillStyle = 'rgba(0,0,0,0.32)'; g.beginPath(); g.ellipse(0.03 * S, 0.05 * S, 0.23 * S, 0.17 * S, 0, 0, 7); g.fill();
-  g.rotate(-a); g.scale(S, S);
-  g.fillStyle = '#14151b'; ell(sw * 0.09, -0.08, 0.085, 0.05); ell(-sw * 0.09, 0.08, 0.085, 0.05);       // kaki
-  g.fillStyle = '#7a5a2e'; cir(-0.2, 0, 0.105);                                                          // karung
-  g.fillStyle = '#5f4522'; cir(-0.12, 0, 0.04);
-  g.fillStyle = '#f2c14e'; cir(-0.23, -0.03, 0.035); cir(-0.19, 0.04, 0.025);                           // kilau emas
-  g.fillStyle = shade(col, 0.8); ell(-sw * 0.07, -0.2, 0.075, 0.05); ell(sw * 0.07, 0.2, 0.075, 0.05); // lengan
-  g.fillStyle = '#1b1b22'; cir(-sw * 0.07 + 0.05, -0.2, 0.032); cir(sw * 0.07 + 0.05, 0.2, 0.032);     // sarung tangan
-  g.fillStyle = col; ell(0, 0, 0.125, 0.21);                                                             // badan
-  g.fillStyle = shade(col, 1.45); g.fillRect(-0.07, -0.19, 0.04, 0.38); g.fillRect(0.01, -0.18, 0.04, 0.36); // garis baju
-  g.fillStyle = '#e8c9a0'; cir(0.03, 0, 0.105);                                                          // kepala
-  g.fillStyle = shade(col, 0.6); g.beginPath(); g.arc(0.03, 0, 0.112, Math.PI * 0.5, Math.PI * 1.5); g.fill(); // kupluk
-  g.fillStyle = '#0c0c10'; g.fillRect(0.07, -0.09, 0.05, 0.18);                                          // topeng mata
-  g.fillStyle = '#fff'; cir(0.1, -0.04, 0.017); cir(0.1, 0.04, 0.017);
-  if (P.skin.hat) { g.fillStyle = '#d9a93a'; cir(0.02, 0, 0.088); g.fillStyle = '#8a6418'; ell(0.1, 0, 0.035, 0.09); g.fillStyle = '#fff2b0'; cir(0, 0, 0.03); }
+  g.fillStyle = 'rgba(0,0,0,0.34)'; g.beginPath(); g.ellipse(0.03 * k, 0.05 * k, 0.25 * k, 0.18 * k, 0, 0, 7); g.fill();
+  g.rotate(-a); g.scale(k, k);
+  legs(sw, '#23262f', '#0f1015');
+  g.rotate(sw * 0.05);
+  // ransel
+  g.fillStyle = lgrad(-0.3, -0.12, -0.08, 0.12, '#8a673a', '#4f3a1d'); rr(-0.3, -0.125, 0.22, 0.25, 0.05); g.fill();
+  g.fillStyle = '#3a2a14'; rect(-0.2, -0.125, 0.015, 0.25);
+  g.fillStyle = '#f2c14e'; cir(-0.27, -0.04, 0.032); cir(-0.24, 0.05, 0.026); g.fillStyle = '#ffe9a0'; cir(-0.278, -0.05, 0.01);
+  arm(-1, 0.25 + sw * 0.3, shade(col, 0.85), '#15161b');
+  arm(1, 0.25 - sw * 0.3, shade(col, 0.85), '#15161b');
+  torso(col, 0);
+  g.strokeStyle = shade(col, 0.5); g.lineWidth = 0.012; g.beginPath(); g.moveTo(-0.08, 0); g.lineTo(0.1, 0); g.stroke();
+  g.beginPath(); g.moveTo(0.02, -0.12); g.lineTo(0.06, -0.04); g.moveTo(0.02, 0.12); g.lineTo(0.06, 0.04); g.stroke();   // tali tudung
+  // tudung (di belakang kepala) lalu kepala
+  g.fillStyle = hood; ell(-0.035, 0, 0.125, 0.125);
+  head(0);
+  g.fillStyle = hood; g.beginPath(); g.arc(0.04, 0, 0.115, Math.PI * 0.58, Math.PI * 1.42); g.fill();           // tudung menutup kepala
+  g.beginPath(); g.ellipse(0.055, 0, 0.1, 0.1, 0, -Math.PI * 0.45, Math.PI * 0.45); g.lineTo(0.055, 0); g.fillStyle = hood; g.fill();
+  g.fillStyle = '#111218'; g.beginPath(); g.arc(0.04, 0, 0.092, -Math.PI * 0.42, Math.PI * 0.42); g.lineTo(0.06, 0); g.fill(); // masker bawah
+  g.fillStyle = '#f4f4f4'; ell(0.108, -0.036, 0.016, 0.011); ell(0.108, 0.036, 0.016, 0.011);
+  g.fillStyle = '#0a0a0a'; cir(0.114, -0.036, 0.007); cir(0.114, 0.036, 0.007);
+  g.strokeStyle = shade(col, 0.5); g.lineWidth = 0.014; g.beginPath(); g.arc(0.04, 0, 0.115, Math.PI * 0.6, Math.PI * 1.4); g.stroke();
+  if (P.skin.hat) { g.fillStyle = '#d9a93a'; g.beginPath(); g.arc(0.02, 0, 0.095, Math.PI * 0.5, Math.PI * 1.5); g.fill(); g.fillStyle = '#8a6418'; ell(0.1, 0, 0.03, 0.095); g.fillStyle = '#fff2b0'; cir(0, 0, 0.022); }
   g.restore();
 }
 
-// Penjaga: satpam (topi + senter), polisi (topi + tongkat + lencana), militer (helm loreng + senapan).
+// Penjaga: satpam (rompi, radio, senter), polisi (pet, sabuk, borgol, tongkat), militer (helm loreng, rompi taktis, senapan).
 function drawGuardBody(e) {
-  const T = e.T, a = Math.atan2(e.fy, e.fx), stun = e.state === 'stun', sw = Math.sin(e.walk), col = stun ? '#bebecd' : T.col;
+  const T = e.T, a = Math.atan2(e.fy, e.fx), stun = e.state === 'stun', sw = Math.sin(e.walk), k = S * CHAR_SCALE;
+  const lunge = e.state === 'attack' && e.phase === 'lunge', wind = e.state === 'attack' && e.phase === 'wind';
+  const lean = lunge ? 1 : (wind ? 0.5 : 0), col = stun ? '#a9aab8' : T.col;
   g.save(); g.translate(sx(e.x), sy(e.y));
-  g.fillStyle = 'rgba(0,0,0,0.32)'; g.beginPath(); g.ellipse(0.03 * S, 0.05 * S, 0.24 * S, 0.18 * S, 0, 0, 7); g.fill();
-  g.rotate(-a); g.scale(S, S);
-  g.fillStyle = '#101218'; ell(sw * 0.1, -0.09, 0.09, 0.055); ell(-sw * 0.1, 0.09, 0.09, 0.055);        // sepatu
-  if (e.type === 'Militer') { g.fillStyle = '#242424'; g.fillRect(-0.02, 0.13, 0.36, 0.035); g.fillStyle = '#3b2c1a'; g.fillRect(-0.1, 0.12, 0.1, 0.055); }
-  if (e.type === 'Polisi') { g.fillStyle = '#0c0c0c'; g.fillRect(0.02, 0.19, 0.2, 0.03); }
-  if (e.type === 'Satpam') { g.fillStyle = '#222'; g.fillRect(0.1, 0.17, 0.12, 0.04); g.fillStyle = '#ffe27a'; cir(0.225, 0.19, 0.03); }
-  g.fillStyle = shade(col, 0.85); ell(-sw * 0.07, -0.21, 0.075, 0.055); ell(sw * 0.07, 0.21, 0.075, 0.055); // lengan
-  g.fillStyle = '#d9b38c'; cir(-sw * 0.07 + 0.06, -0.21, 0.032); cir(sw * 0.07 + 0.06, 0.21, 0.032);   // tangan
-  g.fillStyle = col; ell(0, 0, 0.135, 0.225);                                                            // badan
-  if (e.type === 'Polisi') { g.fillStyle = '#f2c14e'; cir(0.02, -0.07, 0.022); cir(0.02, 0.07, 0.022); cir(0.07, 0, 0.022); }
-  if (e.type === 'Satpam') { g.fillStyle = '#f2c14e'; g.fillRect(-0.03, -0.22, 0.05, 0.07); g.fillStyle = shade(col, 1.3); g.fillRect(0.04, -0.04, 0.05, 0.08); }
-  if (e.type === 'Militer') { g.fillStyle = '#35421f'; cir(-0.03, -0.09, 0.05); cir(0.04, 0.08, 0.045); cir(-0.06, 0.12, 0.035); }
-  g.fillStyle = '#d9b38c'; cir(0.03, 0, 0.1);                                                            // kepala
+  g.fillStyle = 'rgba(0,0,0,0.34)'; g.beginPath(); g.ellipse(0.03 * k, 0.05 * k, 0.26 * k, 0.19 * k, 0, 0, 7); g.fill();
+  g.rotate(-a); g.scale(k, k);
+  const sleeve = shade(col, 0.85);
+  const swing = lunge ? 1 : (wind ? 0 : 0.25);
+  legs(sw, e.type === 'Militer' ? '#3d4a26' : (e.type === 'Polisi' ? '#16203d' : '#27324a'), '#0b0c10');
+  g.rotate(sw * 0.045 * (1 - lean));
+  if (e.type === 'Militer') {
+    arm(-1, 0.72, sleeve, SKIN_TONE); arm(1, 0.72, sleeve, SKIN_TONE);
+    torso(col, lean);
+    g.fillStyle = '#2f3a1c'; cir(-0.04, -0.09, 0.055); cir(0.05, 0.08, 0.05); cir(-0.07, 0.11, 0.035); cir(0.07, -0.11, 0.03);   // loreng
+    g.fillStyle = lgrad(-0.08, -0.15, 0.08, 0.15, '#4b5732', '#2a3318'); ell(0.012 * lean, 0, 0.098, 0.165);                   // rompi taktis
+    g.fillStyle = '#1f2614'; rect(0.02, -0.12, 0.05, 0.07); rect(0.02, 0.05, 0.05, 0.07);                                      // kantong
+    g.fillStyle = '#1b1b1b'; rect(-0.04, 0.045, 0.4, 0.03); g.fillStyle = '#3b2c1a'; rect(-0.12, 0.035, 0.1, 0.05);          // senapan
+    g.fillStyle = SKIN_TONE; cir(0.07, 0.06, 0.034); cir(0.26, 0.058, 0.034);
+  } else {
+    const rA = e.type === 'Polisi' ? 0.3 : 0.25;
+    arm(-1, rA + swing * sw * 0.3, sleeve, SKIN_TONE);
+    const h = arm(1, rA - swing * sw * 0.3, sleeve, SKIN_TONE);
+    if (e.type === 'Polisi') { g.fillStyle = '#0c0c0c'; rr(h[0] - 0.03, h[1] - 0.014, 0.22, 0.028, 0.012); g.fill(); }
+    else { g.fillStyle = '#1d1d22'; rr(h[0] - 0.02, h[1] - 0.02, 0.14, 0.04, 0.012); g.fill(); g.fillStyle = '#ffe27a'; cir(h[0] + 0.13, h[1], 0.03); }
+    torso(col, lean);
+    if (e.type === 'Satpam') {
+      g.fillStyle = lgrad(-0.08, -0.15, 0.08, 0.15, '#2b3a5a', '#16213a'); ell(0.012 * lean, 0, 0.1, 0.17);                    // rompi
+      g.fillStyle = '#f2c14e'; rect(-0.06, -0.15, 0.03, 0.3); rect(0.0, -0.17, 0.025, 0.34);                                    // strip reflektif
+      g.fillStyle = '#16171c'; rr(0.0, -0.215, 0.06, 0.05, 0.01); g.fill(); g.strokeStyle = '#16171c'; g.lineWidth = 0.01; g.beginPath(); g.moveTo(0.03, -0.215); g.lineTo(0.05, -0.27); g.stroke(); // radio
+    } else {
+      g.fillStyle = '#0d0d12'; rect(-0.05, -0.19, 0.05, 0.38);                                                                   // sabuk
+      g.fillStyle = '#d8b24a'; rect(-0.05, -0.02, 0.05, 0.04);
+      g.fillStyle = '#c9ced8'; cir(-0.025, 0.13, 0.025); cir(-0.025, 0.17, 0.02);                                                // borgol
+      g.fillStyle = '#f2c14e'; cir(0.04, -0.08, 0.024);                                                                         // lencana
+      g.fillStyle = '#f2c14e'; cir(0.05, 0.0, 0.012); cir(0.05, 0.05, 0.012);
+    }
+  }
+  head(lean);
+  const hx = 0.04 + 0.035 * lean;
   g.fillStyle = T.hat;
-  if (e.type === 'Satpam') { cir(0.02, 0, 0.105); g.fillStyle = shade(T.hat, 0.6); ell(0.11, 0, 0.04, 0.08); g.fillStyle = '#f2c14e'; cir(0.07, 0, 0.018); }
-  else if (e.type === 'Polisi') { cir(0.02, 0, 0.11); g.fillStyle = '#05060c'; ell(0.115, 0, 0.04, 0.09); g.fillStyle = '#f2c14e'; cir(0.08, 0, 0.026); }
-  else { cir(0.02, 0, 0.118); g.fillStyle = '#232c14'; cir(-0.03, -0.05, 0.035); cir(0.05, 0.04, 0.03); cir(0.0, 0.07, 0.024); g.fillStyle = shade(T.hat, 0.7); g.fillRect(0.06, -0.11, 0.025, 0.22); }
+  if (e.type === 'Satpam') {
+    g.beginPath(); g.arc(hx - 0.01, 0, 0.1, 0, 7); g.fill();
+    g.fillStyle = shade(T.hat, 0.55); ell(hx + 0.095, 0, 0.04, 0.085);
+    g.fillStyle = '#f2c14e'; cir(hx + 0.05, 0, 0.02);
+  } else if (e.type === 'Polisi') {
+    g.fillStyle = lgrad(hx - 0.1, 0, hx + 0.1, 0, '#1a2447', '#0b1024'); ell(hx - 0.005, 0, 0.115, 0.112);
+    g.fillStyle = '#d8b24a'; g.beginPath(); g.arc(hx - 0.005, 0, 0.112, -0.5, 0.5); g.lineTo(hx - 0.005, 0); g.fill();
+    g.fillStyle = '#05060c'; ell(hx + 0.115, 0, 0.04, 0.09);
+    g.fillStyle = '#f2c14e'; cir(hx + 0.06, 0, 0.022);
+  } else {
+    g.fillStyle = lgrad(hx - 0.1, -0.1, hx + 0.1, 0.1, '#566339', '#2f3a1d'); cir(hx - 0.01, 0, 0.115);
+    g.fillStyle = '#232c14'; cir(hx - 0.05, -0.05, 0.034); cir(hx + 0.03, 0.045, 0.03); cir(hx - 0.01, 0.075, 0.022); cir(hx + 0.05, -0.06, 0.02);
+    g.fillStyle = '#12160a'; rect(hx + 0.065, -0.1, 0.022, 0.2);
+  }
   g.restore();
   if (stun) {
-    for (let k = 0; k < 3; k++) { const ang = now * 6 + k * 2.09; g.beginPath(); g.arc(sx(e.x) + Math.cos(ang) * 0.22 * S, sy(e.y) - 0.28 * S + Math.sin(ang) * 0.07 * S, 0.035 * S, 0, 7); g.fillStyle = '#ffe27a'; g.fill(); }
+    for (let q = 0; q < 3; q++) { const ang = now * 6 + q * 2.09; g.beginPath(); g.arc(sx(e.x) + Math.cos(ang) * 0.22 * S, sy(e.y) - 0.28 * S + Math.sin(ang) * 0.07 * S, 0.035 * S, 0, 7); g.fillStyle = '#ffe27a'; g.fill(); }
   }
-  if (e.alertT > 0) txt('!', sx(e.x), sy(e.y) - 0.68 * S * (1 + 0.1 * Math.sin(now * 20)), S * 0.42, '#ff3b3b');
+  if (e.alertT > 0) txt('!', sx(e.x), sy(e.y) - 0.7 * S * (1 + 0.1 * Math.sin(now * 20)), S * 0.42, '#ff3b3b');
 }
 function stateColor(e) {
   switch (e.state) { case 'patrol': return '#8aa0c8'; case 'chase': return '#ff6b5a'; case 'attack': return '#ff3b3b'; case 'search': return '#f2c14e'; default: return '#c8c8d2'; }

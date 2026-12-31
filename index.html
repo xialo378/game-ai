@@ -100,6 +100,8 @@ const D = {
   owns(it) { return it.price === 0 || Save.get('own_' + it.id, '0') === '1'; },
   buy(it) { if (this.owns(it)) return true; if (this.coins < it.price) return false; Save.set('coins', this.coins - it.price); Save.set('own_' + it.id, '1'); return true; },
   upg(id) { return +Save.get('up_' + id, 0); },
+  refundUpg() { let t = 0; UPGRADES.forEach(u => { for (let i = 0; i < this.upg(u.id); i++) t += u.prices[i]; }); return t; },
+  resetUpg() { const t = this.refundUpg(); UPGRADES.forEach(u => Save.del('up_' + u.id)); Save.set('coins', this.coins + t); return t; },
   totalUpg() { return UPGRADES.reduce((a, u) => a + this.upg(u.id), 0); },
   buyUpg(u) {
     const lv = this.upg(u.id);
@@ -158,7 +160,7 @@ let walls = [], guards = [], coinList = [], cctvs = [], lasers = [], decoys = []
 let P = null, cfg = null, stage = 1;
 let gold = 0, earned = 0, bonus = false, stars = 0, timeLeft = 0, alertV = 0, alarmT = 0, dispT = 0, spotT = 0, stageT = 0;
 let loseReason = 'TERTANGKAP!', shakeT = 0, StageMul = 1, AlarmMul = 1, nextShout = 0, now = 0;
-let buttons = [], VisMul = 1, timeTotal = 0;
+let buttons = [], VisMul = 1, timeTotal = 0, confirmUpg = false;
 let paused = false, muted = Save.get('mute', '0') === '1', exitOpen = false, exitPt = null;
 
 const TIPS = [
@@ -768,10 +770,10 @@ function drawShop() {
   txt('TOKO', W / 2, y + f, f * 2, '#f2c14e'); y += f * 2.4;
   txt('Koin: ' + D.coins, W / 2, y + f * 0.5, f * 1.1, '#f2c14e'); y += f * 1.8;
   const tw = (w - 20) / 3, th = f * 2.4, tabs = ['Skin', 'Skill', 'Upgrade'];
-  tabs.forEach((n, i) => btn(x + i * (tw + 10), y, tw, th, n, () => { shopTab = i; }, shopTab !== i, f));
+  tabs.forEach((n, i) => btn(x + i * (tw + 10), y, tw, th, n, () => { shopTab = i; confirmUpg = false; }, shopTab !== i, f));
   y += th + 10;
   const items = shopTab === 0 ? SKINS : (shopTab === 1 ? SKILLS : UPGRADES), cur = shopTab === 0 ? D.skin : D.skill;
-  const ih = Math.min(f * 4.4, (H - y - f * 4.5) / items.length - 8);
+  const ih = Math.min(f * 4.4, (H - y - f * (shopTab === 2 ? 7.4 : 4.5)) / items.length - 8);
   items.forEach(it => {
     if (shopTab === 2) {
       const lv = D.upg(it.id), max = it.prices.length, maxed = lv >= max, price = maxed ? 0 : it.prices[lv];
@@ -786,7 +788,14 @@ function drawShop() {
     }
     y += ih + 8;
   });
-  btn(x, y + 4, w, f * 2.6, 'Kembali', () => { mode = 'menu'; }, true, f);
+  if (shopTab === 2) {
+    const rf = D.refundUpg();
+    btn(x, y, w, f * 2.4, confirmUpg ? 'Yakin? Tekan lagi (+' + rf + ' koin)' : 'Reset Upgrade (+' + rf + ' koin)',
+      () => { if (confirmUpg) { D.resetUpg(); confirmUpg = false; } else confirmUpg = true; },
+      rf > 0, f * 0.95, confirmUpg ? '#5a2323' : '#232c3f');
+    y += f * 2.4 + 8;
+  }
+  btn(x, y + 4, w, f * 2.6, 'Kembali', () => { confirmUpg = false; mode = 'menu'; }, true, f);
 }
 
 function drawWorld() {

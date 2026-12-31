@@ -76,6 +76,15 @@ const SKILLS = [
   { id: 'umpan', name: 'Umpan koin', desc: 'Koin palsu 4 detik yang memancing penjaga dekat. Jeda 7 detik.', price: 150, cd: 7 },
   { id: 'selinap', name: 'Menyelinap', desc: 'Tak terlihat penjaga dan CCTV 2 detik. Jeda 8 detik.', price: 200, cd: 8 }
 ];
+const UPGRADES = [
+  { id: 'speed', name: 'Kecepatan lari', desc: '+6% kecepatan jalan per level', prices: [60, 90, 130, 180, 240] },
+  { id: 'hp', name: 'Nyawa', desc: '+1 nyawa maksimal per level', prices: [100, 180, 300] },
+  { id: 'inv', name: 'Kebal setelah kena', desc: '+0,25 detik kebal per level', prices: [80, 120, 180] },
+  { id: 'cd', name: 'Skill lebih cepat pulih', desc: 'Jeda skill -8% per level', prices: [70, 110, 160, 220] },
+  { id: 'stealth', name: 'Penyamaran', desc: 'Jarak pandang penjaga -6% per level', prices: [120, 200, 320] },
+  { id: 'magnet', name: 'Magnet koin', desc: 'Koin tertarik dari lebih jauh', prices: [60, 100, 150] },
+  { id: 'time', name: 'Tambahan waktu', desc: '+8 detik tiap stage per level', prices: [60, 100, 150] }
+];
 const skillName = id => (SKILLS.find(s => s.id === id) || SKILLS[0]).name.replace(' (bawaan)', '');
 
 // ---------- data tersimpan ----------
@@ -89,6 +98,13 @@ const D = {
   setStars(s, n) { if (n > this.stars(s)) Save.set('stars' + s, n); },
   owns(it) { return it.price === 0 || Save.get('own_' + it.id, '0') === '1'; },
   buy(it) { if (this.owns(it)) return true; if (this.coins < it.price) return false; Save.set('coins', this.coins - it.price); Save.set('own_' + it.id, '1'); return true; },
+  upg(id) { return +Save.get('up_' + id, 0); },
+  totalUpg() { return UPGRADES.reduce((a, u) => a + this.upg(u.id), 0); },
+  buyUpg(u) {
+    const lv = this.upg(u.id);
+    if (lv >= u.prices.length || this.coins < u.prices[lv]) return false;
+    Save.set('coins', this.coins - u.prices[lv]); Save.set('up_' + u.id, lv + 1); return true;
+  },
   get skin() { return Save.get('skin', 'hitam'); },
   get skill() { return Save.get('skill', 'asap'); },
   equip(it, isSkill) { Save.set(isSkill ? 'skill' : 'skin', it.id); },
@@ -96,6 +112,7 @@ const D = {
     ['cleared', 'coins', 'skin', 'skill'].forEach(k => Save.del(k));
     SKINS.concat(SKILLS).forEach(i => Save.del('own_' + i.id));
     for (let i = 1; i <= STAGES.length; i++) Save.del('stars' + i);
+    UPGRADES.forEach(u => Save.del('up_' + u.id));
   }
 };
 
@@ -140,7 +157,7 @@ let walls = [], guards = [], coinList = [], cctvs = [], lasers = [], decoys = []
 let P = null, cfg = null, stage = 1;
 let gold = 0, earned = 0, bonus = false, stars = 0, timeLeft = 0, alertV = 0, alarmT = 0, dispT = 0, spotT = 0, stageT = 0;
 let loseReason = 'TERTANGKAP!', shakeT = 0, StageMul = 1, AlarmMul = 1, nextShout = 0, now = 0;
-let buttons = [];
+let buttons = [], VisMul = 1, timeTotal = 0;
 let paused = false, muted = Save.get('mute', '0') === '1', exitOpen = false, exitPt = null;
 
 const TIPS = [
@@ -326,7 +343,7 @@ function face(e, wx, wy, rate) {
 }
 function sees(e, d) {
   if (P.hid > 0) return false;
-  if (d > e.T.vis) return false;
+  if (d > e.T.vis * VisMul) return false;
   const dx = (P.x - e.x) / Math.max(d, 1e-4), dy = (P.y - e.y) / Math.max(d, 1e-4);
   if (d > 0.76) {
     const ang = Math.acos(clamp(e.fx * dx + e.fy * dy, -1, 1)) * 180 / Math.PI;
@@ -471,7 +488,7 @@ function updateGuard(e, dt) {
 // ---------- pemain ----------
 function hurtPlayer() {
   if (P.inv > 0 || mode !== 'play') return false;
-  P.hp--; P.inv = 1.1; shakeT = 0.25; sfx('hurt'); vib(120);
+  P.hp--; P.inv = P.invDur; shakeT = 0.25; sfx('hurt'); vib(120);
   if (P.hp <= 0) lose('TERTANGKAP!');
   return true;
 }
@@ -486,6 +503,7 @@ function useSkill() {
       fx.push({ type: 'smoke', x: P.x, y: P.y, t: 0, dur: 0.5 });
       for (const e of guards) if (dist(e, P) < 1.6) takePulse(e, P, 1.8);
   }
+  P.cd *= P.cdMul;
 }
 
 // ---------- alur game ----------
@@ -494,12 +512,14 @@ function spawnCoin() { const p = freePoint(1.2); coinList.push({ x: p.x, y: p.y 
 function startStage(s) {
   stage = s; cfg = STAGES[s - 1];
   gold = 0; earned = 0; bonus = false; stars = 0;
-  timeLeft = cfg.time; alertV = 0; alarmT = 0; dispT = 0; spotT = 0; stageT = 0; shakeT = 0;
+  timeTotal = cfg.time + 8 * D.upg('time'); timeLeft = timeTotal; alertV = 0; alarmT = 0; dispT = 0; spotT = 0; stageT = 0; shakeT = 0;
   loseReason = 'TERTANGKAP!'; StageMul = cfg.speedMul; AlarmMul = 1;
-  walls = cfg.walls.map(toRect);
+  walls = cfg.walls.map(toRect); VisMul = 1 - 0.06 * D.upg('stealth');
   guards = []; coinList = []; decoys = []; fx = []; exitOpen = false; exitPt = null; paused = false;
   PF.build(0.24);
-  P = { x: 0, y: -4.4, hp: 3, maxHp: 3, inv: 0, hid: 0, cd: 0, dash: 0, dashX: 0, dashY: 0, lx: 0, ly: 1, walk: 0, skill: D.skill, skin: SKINS.find(k => k.id === D.skin) || SKINS[0] };
+  P = { x: 0, y: -4.4, hp: 3 + D.upg('hp'), maxHp: 3 + D.upg('hp'), inv: 0, hid: 0, cd: 0, dash: 0, dashX: 0, dashY: 0, lx: 0, ly: 1, walk: 0, skill: D.skill,
+    speed: 2.1 * (1 + 0.06 * D.upg('speed')), invDur: 1.1 + 0.25 * D.upg('inv'), cdMul: 1 - 0.08 * D.upg('cd'),
+    pick: 0.36 + 0.1 * D.upg('magnet'), pull: D.upg('magnet') ? 0.7 + 0.3 * D.upg('magnet') : 0, skin: SKINS.find(k => k.id === D.skin) || SKINS[0] };
   for (let i = 0; i < 3; i++) spawnCoin();
   cfg.guards.forEach(spawnGuard);
   cctvs = cfg.cctvs.map(c => ({ x: c[0] / 50 - 3.6, y: 5.2 - c[1] / 50, base: c[2], sweep: c[3], phase: c[4], ang: c[2], seen: false }));
@@ -511,7 +531,7 @@ function win() {
   bonus = stage > D.cleared;
   earned = gold + (bonus ? 20 : 0);
   D.addCoins(earned); D.markCleared(stage);
-  const frac = timeLeft / cfg.time, full = P.hp >= P.maxHp, half = P.hp >= 2;
+  const frac = timeLeft / timeTotal, full = P.hp >= P.maxHp, half = P.hp >= 2;
   stars = (full && frac >= 0.3) ? 3 : ((half || frac >= 0.3) ? 2 : 1);
   D.setStars(stage, stars);
   alarmT = 0; AlarmMul = 1; sfx('win'); vib([60, 40, 60]); mode = 'win';
@@ -619,12 +639,16 @@ function update(dt) {
   if (P.hid > 0) P.hid -= dt;
   const bx0 = P.x, by0 = P.y;
   if (P.dash > 0) { P.dash -= dt; moveBy(P, P.dashX * 7 * dt, P.dashY * 7 * dt, 0.18); }
-  else moveBy(P, mx * 2.1 * dt, my * 2.1 * dt, 0.18);
+  else moveBy(P, mx * P.speed * dt, my * P.speed * dt, 0.18);
   P.walk += Math.hypot(P.x - bx0, P.y - by0) * 7;
 
-  // koin
+  // koin (magnet menarik koin yang dekat)
+  if (P.pull > 0) for (const c of coinList) {
+    const dd = dist(c, P);
+    if (dd < P.pull && dd > 0.01) { c.x += (P.x - c.x) / dd * 2.5 * dt; c.y += (P.y - c.y) / dd * 2.5 * dt; }
+  }
   for (let i = coinList.length - 1; i >= 0; i--) {
-    if (dist(coinList[i], P) < 0.36) {
+    if (dist(coinList[i], P) < P.pick) {
       const c = coinList[i]; coinList.splice(i, 1);
       gold += 10; sfx('coin'); fx.push({ type: 'coin', x: c.x, y: c.y, t: 0, dur: 0.4 });
       makeNoise(P, 2.6); addAlert(6);
@@ -682,6 +706,13 @@ function txt(s, x, y, size, col, align) {
   g.textAlign = align || 'center'; g.textBaseline = 'middle'; g.fillStyle = col || '#fff';
   g.fillText(s, x, y);
 }
+// Teks yang otomatis mengecil kalau terlalu lebar untuk tombolnya.
+function txtFit(s, x, y, size, col, maxW) {
+  g.font = '700 ' + Math.round(size) + 'px system-ui,-apple-system,Segoe UI,Roboto,sans-serif';
+  const m = g.measureText(s), wd = m && m.width;
+  if (wd && wd > maxW) size = Math.max(8, size * maxW / wd);
+  txt(s, x, y, size, col);
+}
 function btn(x, y, w, h, label, cb, on, fs, accent) {
   if (on === undefined) on = true;
   buttons.push({ x, y, w, h, cb, on });
@@ -689,7 +720,7 @@ function btn(x, y, w, h, label, cb, on, fs, accent) {
   rr(x, y, w, h, 10); g.fillStyle = accent || '#232c3f'; g.fill();
   g.lineWidth = 2; g.strokeStyle = '#3a4560'; g.stroke();
   const lines = label.split('\n'), f = fs || 16, lh = f * 1.25, y0 = y + h / 2 - (lines.length - 1) * lh / 2;
-  lines.forEach((ln, i) => txt(ln, x + w / 2, y0 + i * lh, i === 0 ? f : f * 0.8, i === 0 ? '#fff' : '#9fb0cc'));
+  lines.forEach((ln, i) => txtFit(ln, x + w / 2, y0 + i * lh, i === 0 ? f : f * 0.8, i === 0 ? '#fff' : '#9fb0cc', w - 16));
   g.globalAlpha = 1;
 }
 function bg() { g.fillStyle = '#0f131b'; g.fillRect(0, 0, W, H); }
@@ -735,17 +766,23 @@ function drawShop() {
   bg(); const { w, x } = panel(), f = fsz(); let y = H * 0.04;
   txt('TOKO', W / 2, y + f, f * 2, '#f2c14e'); y += f * 2.4;
   txt('Koin: ' + D.coins, W / 2, y + f * 0.5, f * 1.1, '#f2c14e'); y += f * 1.8;
-  const tw = (w - 10) / 2, th = f * 2.4;
-  btn(x, y, tw, th, 'Skin', () => { shopTab = 0; }, shopTab !== 0, f);
-  btn(x + tw + 10, y, tw, th, 'Skill', () => { shopTab = 1; }, shopTab !== 1, f); y += th + 10;
-  const items = shopTab === 0 ? SKINS : SKILLS, cur = shopTab === 0 ? D.skin : D.skill;
+  const tw = (w - 20) / 3, th = f * 2.4, tabs = ['Skin', 'Skill', 'Upgrade'];
+  tabs.forEach((n, i) => btn(x + i * (tw + 10), y, tw, th, n, () => { shopTab = i; }, shopTab !== i, f));
+  y += th + 10;
+  const items = shopTab === 0 ? SKINS : (shopTab === 1 ? SKILLS : UPGRADES), cur = shopTab === 0 ? D.skin : D.skill;
   const ih = Math.min(f * 4.4, (H - y - f * 4.5) / items.length - 8);
   items.forEach(it => {
-    const owned = D.owns(it), on = it.id === cur;
-    const state = on ? 'DIPAKAI' : (owned ? 'Pakai' : it.price + ' koin');
-    btn(x, y, w, ih, it.name + '   [' + state + ']\n' + it.desc, () => {
-      if (D.owns(it) || D.buy(it)) D.equip(it, shopTab === 1);
-    }, !on && (owned || D.coins >= it.price), f * 0.95, on ? '#2c4a2e' : '#232c3f');
+    if (shopTab === 2) {
+      const lv = D.upg(it.id), max = it.prices.length, maxed = lv >= max, price = maxed ? 0 : it.prices[lv];
+      btn(x, y, w, ih, it.name + '   Lv ' + lv + '/' + max + '   [' + (maxed ? 'MAKS' : price + ' koin') + ']\n' + it.desc,
+        () => { D.buyUpg(it); }, !maxed && D.coins >= price, f * 0.95, maxed ? '#2c4a2e' : '#232c3f');
+    } else {
+      const owned = D.owns(it), on = it.id === cur;
+      const state = on ? 'DIPAKAI' : (owned ? 'Pakai' : it.price + ' koin');
+      btn(x, y, w, ih, it.name + '   [' + state + ']\n' + it.desc, () => {
+        if (D.owns(it) || D.buy(it)) D.equip(it, shopTab === 1);
+      }, !on && (owned || D.coins >= it.price), f * 0.95, on ? '#2c4a2e' : '#232c3f');
+    }
     y += ih + 8;
   });
   btn(x, y + 4, w, f * 2.6, 'Kembali', () => { mode = 'menu'; }, true, f);
@@ -791,7 +828,7 @@ function drawWorld() {
   for (const e of guards) {
     if (e.state === 'stun') continue;
     const a = Math.atan2(e.fy, e.fx), h = e.T.fov * Math.PI / 360;
-    g.beginPath(); g.moveTo(sx(e.x), sy(e.y)); g.arc(sx(e.x), sy(e.y), e.T.vis * S, -(a + h), -(a - h)); g.closePath();
+    g.beginPath(); g.moveTo(sx(e.x), sy(e.y)); g.arc(sx(e.x), sy(e.y), e.T.vis * VisMul * S, -(a + h), -(a - h)); g.closePath();
     g.fillStyle = hexA(stateColor(e), 0.16); g.fill();
   }
   for (const e of guards) {
@@ -886,6 +923,13 @@ function head(lean) {
 function drawPlayerBody() {
   const a = Math.atan2(P.ly, P.lx), sw = Math.sin(P.walk), col = P.skin.col, k = S * CHAR_SCALE, hood = shade(col, 0.72);
   g.save(); g.translate(sx(P.x), sy(P.y));
+  const up = D.totalUpg();
+  if (up > 0) {
+    const r = (0.42 + 0.02 * Math.sin(now * 4)) * k, gr = g.createRadialGradient(0, 0, r * 0.2, 0, 0, r);
+    const al = Math.min(0.5, 0.08 + up * 0.03);
+    gr.addColorStop(0, 'rgba(255,214,90,' + al + ')'); gr.addColorStop(1, 'rgba(255,214,90,0)');
+    g.fillStyle = gr; g.beginPath(); g.arc(0, 0, r, 0, 7); g.fill();
+  }
   g.fillStyle = 'rgba(0,0,0,0.34)'; g.beginPath(); g.ellipse(0.03 * k, 0.05 * k, 0.25 * k, 0.18 * k, 0, 0, 7); g.fill();
   g.rotate(-a); g.scale(k, k);
   legs(sw, '#23262f', '#0f1015');
@@ -1095,7 +1139,7 @@ function frame(ts) {
   requestAnimationFrame(frame);
 }
 resize();
-window.DEV = { startStage, update, render, get state() { return { mode, P, guards, gold, stars, timeLeft, alertV, alarmT, exitOpen, exitPt, paused, coins: coinList.length, coinPos: coinList.map(c => ({ x: c.x, y: c.y })) }; }, setPause, setGold(n) { gold = n; }, PF, setKey(k, v) { keys[k] = v; }, useSkill, set debug(v) { debug = v; }, setMode(m) { mode = m; }, walls: () => walls, hurt: hurtPlayer };
+window.DEV = { startStage, update, render, get state() { return { mode, P, guards, gold, stars, timeLeft, alertV, alarmT, exitOpen, exitPt, paused, coins: coinList.length, coinPos: coinList.map(c => ({ x: c.x, y: c.y })) }; }, setPause, setShopTab(n) { shopTab = n; }, setGold(n) { gold = n; }, D, UPGRADES, PF, setKey(k, v) { keys[k] = v; }, useSkill, set debug(v) { debug = v; }, setMode(m) { mode = m; }, walls: () => walls, hurt: hurtPlayer };
 if (typeof requestAnimationFrame === 'function') requestAnimationFrame(frame);
 </script>
 </body>

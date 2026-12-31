@@ -743,7 +743,7 @@ function drawMenu() {
   const next = Math.min(D.cleared + 1, STAGES.length);
   btn(x, y, w, bh, D.cleared === 0 ? 'Main' : 'Lanjut: Stage ' + next, () => startStage(next), true, f * 1.1, '#2c4a2e'); y += bh + gap;
   btn(x, y, w, bh, 'Pilih Stage', () => { mode = 'select'; }, true, f * 1.1); y += bh + gap;
-  btn(x, y, w, bh, 'Toko Skin dan Skill', () => { mode = 'shop'; }, true, f * 1.1); y += bh + gap;
+  btn(x, y, w, bh, 'Toko dan Upgrade', () => { mode = 'shop'; }, true, f * 1.1); y += bh + gap;
   btn(x, y, w, bh * 0.8, confirmReset ? 'Yakin hapus semua? Tekan lagi' : 'Reset Progres', () => {
     if (confirmReset) { D.resetAll(); confirmReset = false; } else confirmReset = true;
   }, true, f * 0.9, confirmReset ? '#5a2323' : '#232c3f'); y += bh * 0.8 + gap * 1.5;
